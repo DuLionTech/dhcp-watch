@@ -3,7 +3,7 @@ use log::{error, info, warn};
 use pcap::{Capture, Device};
 use std::thread;
 use std::time::Duration;
-// use dhcproto::v4::{Message, Decoder, Decodable};
+use thousands::Separable;
 
 mod error;
 use error::Error;
@@ -25,31 +25,35 @@ fn main() -> Result<()> {
         .ok_or_else(|| Error::InterfaceNotFound(args.interface))?;
 
     info!("Capturing device: {}", device.name);
-    let mut capture = Capture::from_device(device)?
+    let mut cap = Capture::from_device(device)?
         .promisc(true)
-        .timeout(10)
-        .open()?
-        .setnonblock()?;
+        .timeout(10_000)
+        .open()?;
+
+    cap.filter("udp and (port 67 or port 68)", true)?;
 
     let mut count = 0;
     let mut last_stats = None;
     loop {
-        match capture.stats() {
+        match cap.stats() {
             Ok(stats) => {
                 let current = (stats.received, stats.dropped, stats.if_dropped);
                 if last_stats != Some(current) {
                     last_stats = Some(current);
                     let (received, dropped, if_dropped) = current;
                     info!(
-                        "Stats => received: {}, dropped: {}, kernel drop: {}",
-                        received, dropped, if_dropped
+                        "Packets: {}, kernel drops: {}, buffer drops: {}, filter drops: {}, matched: {}",
+                        received.separate_with_commas(),
+                        dropped.separate_with_commas(),
+                        if_dropped.separate_with_commas(),
+                        received.saturating_sub(count).separate_with_commas(),
+                        count.separate_with_commas()
                     );
-                    info!("Delta recv - processed: {}", received.saturating_sub(count));
                 }
             }
             Err(e) => warn!("Unable to retrieve stats: {:?}", e),
         }
-        match capture.next_packet() {
+        match cap.next_packet() {
             Ok(packet) => {
                 info!(
                     "PACKET len = {}, ts = {}.{}",
@@ -59,9 +63,7 @@ fn main() -> Result<()> {
                 );
                 count += 1;
             }
-            Err(pcap::Error::TimeoutExpired) => {
-                thread::sleep(Duration::from_micros(500));
-            }
+            Err(pcap::Error::TimeoutExpired) => {}
             Err(pcap::Error::PcapError(e)) if e.contains("Packets are not available") => {
                 thread::sleep(Duration::from_micros(500));
             }

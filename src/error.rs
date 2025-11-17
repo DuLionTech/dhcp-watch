@@ -1,4 +1,5 @@
 use dhcproto::v4::DecodeError;
+use etherparse::err;
 use thiserror::Error;
 use pcap::Error as PcapError;
 
@@ -7,8 +8,8 @@ pub enum Error {
     #[error("Error listing network interfaces: {0}")]
     DeviceListError(#[from] PcapError),
 
-    // #[error("Failed to initialize capture: {0}")]
-    // CaptureInitError(#[from] PcapError),
+    #[error("Error parsing ethernet packet: {0}")]
+    PacketSliceError(#[from] err::packet::SliceError),
 
     #[error("Network interface not found: {0}")]
     InterfaceNotFound(String),

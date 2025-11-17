@@ -3,6 +3,8 @@ use log::{error, info, warn};
 use pcap::{Capture, Device};
 use std::thread;
 use std::time::Duration;
+use dhcproto::{v4, Decoder, Decodable};
+use etherparse::{SlicedPacket, TransportSlice};
 use thousands::Separable;
 
 mod error;
@@ -55,12 +57,17 @@ fn main() -> Result<()> {
         }
         match cap.next_packet() {
             Ok(packet) => {
-                info!(
-                    "PACKET len = {}, ts = {}.{}",
-                    packet.data.len(),
-                    packet.header.ts.tv_sec,
-                    packet.header.ts.tv_usec
-                );
+                let value = SlicedPacket::from_ethernet(packet.data)?;
+                match value.transport {
+                    Some(TransportSlice::Udp(udp)) => info!("UDP: {:?}", udp),
+                    Some(TransportSlice::Tcp(tcp)) => info!("TCP: {:?}", tcp),
+                    _ => warn!("Unexpected packet type"),
+                }
+                // if packet.data.len() > 42 {
+                //     let mut decoder = Decoder::new(&packet.data[42..]);
+                //     let msg = v4::Message::decode(&mut decoder)?;
+                //     info!("PACKET len: {}, {:?}", packet.data.len(), msg);
+                // }
                 count += 1;
             }
             Err(pcap::Error::TimeoutExpired) => {}

@@ -1,8 +1,14 @@
 [package]
-name = "dhcp-watch"
+name = "dhcp-cap"
+description = "Captures and displays DHCP network activity."
 version = "0.1.0"
+authors = ["Phillip DuLion"]
 edition = "2024"
 
 [dependencies]
+clap = { version = "4.5", features = ["derive"] }
+pcap = "2.3"
 dhcproto = "0.14"
 thiserror = "2.0.17"
+log = "0.4"
+env_logger = "0.11"

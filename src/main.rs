@@ -1,62 +1,85 @@
-use std::net::UdpSocket;
-use std::sync::mpsc;
-use std::sync::mpsc::Sender;
+use clap::Parser;
+use log::{error, info, warn};
+use pcap::{Capture, Device};
 use std::thread;
-use dhcproto::v4::{Message, Decoder, Decodable};
+use std::time::Duration;
+// use dhcproto::v4::{Message, Decoder, Decodable};
 
 mod error;
-
+use error::Error;
 use error::Result;
 
-#[derive(Debug)]
-enum DhcpMessage {
-    Discover(Message),
-    Offer(Message),
+#[derive(Parser, Debug)]
+#[command(author, version, about, long_about = None)]
+struct Arguments {
+    interface: String,
 }
 
-fn main() {
-    match run() {
-        Ok(()) => {
-            println!("Done");
-        },
-        Err(e) => {
-            println!("{}", e);
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let args = Arguments::parse();
+    let device = Device::list()
+        .map_err(Error::DeviceListError)?
+        .into_iter()
+        .find(|dev| dev.name == args.interface)
+        .ok_or_else(|| Error::InterfaceNotFound(args.interface))?;
+
+    info!("Capturing device: {}", device.name);
+    let mut capture = Capture::from_device(device)?
+        .promisc(true)
+        .timeout(10)
+        .open()?
+        .setnonblock()?;
+
+    let mut count = 0;
+    let mut last_stats = None;
+    loop {
+        match capture.stats() {
+            Ok(stats) => {
+                let current = (stats.received, stats.dropped, stats.if_dropped);
+                if last_stats != Some(current) {
+                    last_stats = Some(current);
+                    let (received, dropped, if_dropped) = current;
+                    info!(
+                        "Stats => received: {}, dropped: {}, kernel drop: {}",
+                        received, dropped, if_dropped
+                    );
+                    info!("Delta recv - processed: {}", received.saturating_sub(count));
+                }
+            }
+            Err(e) => warn!("Unable to retrieve stats: {:?}", e),
+        }
+        match capture.next_packet() {
+            Ok(packet) => {
+                info!(
+                    "PACKET len = {}, ts = {}.{}",
+                    packet.data.len(),
+                    packet.header.ts.tv_sec,
+                    packet.header.ts.tv_usec
+                );
+                count += 1;
+            }
+            Err(pcap::Error::TimeoutExpired) => {
+                thread::sleep(Duration::from_micros(500));
+            }
+            Err(pcap::Error::PcapError(e)) if e.contains("Packets are not available") => {
+                thread::sleep(Duration::from_micros(500));
+            }
+            Err(pcap::Error::PcapError(e)) if e.contains("Interrupted") => {
+                warn!("Capture interrupted cleanly");
+                break;
+            }
+            Err(pcap::Error::PcapError(e)) if e.contains("Operation not permitted") => {
+                error!(
+                    "Missing privileges. Try:\nsudo setcap cap_net_raw,cap_net_admin=eip ./your_binary"
+                );
+                break;
+            }
+            Err(e) => {
+                error!("Unknown error: {:?}", e);
+                break;
+            }
         }
     }
-}
-fn run() -> Result<()> {
-    let (tx, rx) = mpsc::channel();
-
-    let server_socket = UdpSocket::bind("0.0.0.0:67")?;
-    let server_tx = tx.clone();
-    let _server_handle = thread::spawn(move || dhcp_discover(server_socket, server_tx));
-
-    let client_socket = UdpSocket::bind("0.0.0.0:68")?;
-    let client_tx = tx.clone();
-    let _client_handle = thread::spawn(move || dhcp_offer(client_socket, client_tx));
-
-    loop {
-        let msg = rx.recv()?;
-        println!("Received: {:?}", msg);
-    }
-}
-
-fn dhcp_offer(socket: UdpSocket, tx: Sender<DhcpMessage>) -> Result<()> {
-    println!("Listening on {}", socket.local_addr()?);
-    loop {
-        let mut buf = [0; 1536];
-        let (_amt, _src) = socket.recv_from(&mut buf)?;
-        let msg = Message::decode(&mut Decoder::new(&buf))?;
-        tx.send(DhcpMessage::Offer(msg))?;
-    }
-}
-
-fn dhcp_discover(socket: UdpSocket, tx: Sender<DhcpMessage>) -> Result<()> {
-    println!("Listening on {}", socket.local_addr()?);
-    loop {
-        let mut buf = [0; 1536];
-        let (_amt, _src) = socket.recv_from(&mut buf)?;
-        let msg = Message::decode(&mut Decoder::new(&buf))?;
-        tx.send(DhcpMessage::Discover(msg))?;
-    }
+    Ok(())
 }

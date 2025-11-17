@@ -1,19 +1,24 @@
-use std::sync::mpsc::RecvError;
-use std::sync::mpsc::SendError;
 use dhcproto::v4::DecodeError;
 use thiserror::Error;
-use crate::DhcpMessage;
+use pcap::Error as PcapError;
 
 #[derive(Error, Debug)]
 pub enum Error {
+    #[error("Error listing network interfaces: {0}")]
+    DeviceListError(#[from] PcapError),
+
+    // #[error("Failed to initialize capture: {0}")]
+    // CaptureInitError(#[from] PcapError),
+
+    #[error("Network interface not found: {0}")]
+    InterfaceNotFound(String),
+
     #[error(transparent)]
     DecodeError(#[from] DecodeError),
-    #[error(transparent)]
-    SendError(#[from] SendError<DhcpMessage>),
-    #[error(transparent)]
-    RecvError(#[from] RecvError),
+
     #[error(transparent)]
     IOError(#[from] std::io::Error),
+
     #[error("{0}")]
     General(String),
 }
